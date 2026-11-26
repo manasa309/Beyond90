@@ -22,10 +22,10 @@ POSITION_GROUPS = {
     "ST": "Attack",
 }
 POSITION_PERCENTILE_METRICS = {
-    "Goalkeeper": ("average_rating", "rating / 10"),
-    "Defence": ("interceptions_per_90", "interceptions / 90"),
-    "Midfield": ("key_passes_per_90", "key passes / 90"),
-    "Attack": ("goal_contributions_per_90", "goals + assists / 90"),
+    "Goalkeeper": "average_rating",
+    "Defence": "interceptions_per_90",
+    "Midfield": "key_passes_per_90",
+    "Attack": "goal_contributions_per_90",
 }
 
 
@@ -131,11 +131,8 @@ def analysis(request):
 
         group_values = {}
         for player in player_rows:
-            metric, metric_label = POSITION_PERCENTILE_METRICS[
-                player["position_group"]
-            ]
+            metric = POSITION_PERCENTILE_METRICS[player["position_group"]]
             player["percentile_metric"] = metric
-            player["percentile_metric_label"] = metric_label
             group_values.setdefault(player["position_group"], []).append(
                 player[metric] or 0
             )

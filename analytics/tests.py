@@ -146,11 +146,11 @@ class AnalyticsWorkspaceTests(TestCase):
             for row in response.context["player_rows"]
             if row["player_id"] == self.defender.pk
         )
-        self.assertEqual(
-            defender_row["percentile_metric_label"],
-            "interceptions / 90",
-        )
         self.assertIsNone(defender_row["position_percentile"])
+        self.assertContains(response, "POSITION PERCENTILE")
+        self.assertContains(response, '<strong class="percentile-score">75%</strong>')
+        self.assertContains(response, "of 2 players")
+        self.assertNotContains(response, '<small>goals + assists / 90</small>')
 
     def test_players_without_records_in_filter_are_reported(self):
         response = self.client.get(
