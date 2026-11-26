@@ -31,3 +31,15 @@ The Analytics page at `/analysis/` supports shared date, position, club, competi
 - `Player` stores public player profile information.
 - `MatchPerformance` stores one player's match-level statistics and is editable in Django admin.
 - A player can have no match records; the site displays empty analytics states rather than fabricated values.
+
+## Match-data ingestion
+
+Staff users can upload CSV or Excel `.xlsx` match-performance files at `/ingest/`. Each data row must include `player`, `match_date`, and `opponent`, and the player must already have a profile. Optional statistics include `minutes_played`, `goals`, `assists`, `shots`, `key_passes`, `tackles`, `interceptions`, `pass_completion`, `rating`, and `competition`. Common FBref-style abbreviations such as `Min`, `Gls`, `Ast`, `Sh`, `KP`, `Tkl`, and `Int` are recognized. Blank or non-numeric optional statistics are imputed as zero; rows with fewer than 90 minutes are flagged in the ingestion summary but retained.
+
+The importer skips repeated player/date/opponent rows within a file and upserts records using the existing unique player/date/opponent key. To run the same pipeline from the command line:
+
+```powershell
+python manage.py import_football_data path\to\match_data.csv
+```
+
+Use an `.xlsx` path for Excel files. The import summary reports rows processed, duplicates skipped, imputed nulls, low-minute rows, and created or updated records.

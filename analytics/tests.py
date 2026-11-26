@@ -1,11 +1,18 @@
-from io import StringIO
 from datetime import date
+from io import BytesIO, StringIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
+from django.contrib.auth import get_user_model
 from django.core.management import call_command
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
 from django.urls import reverse
 
+import pandas as pd
+
 from analytics.models import MatchPerformance
+from analytics.services import DataImportError, import_performance_file
 from players.models import Player
 
 
@@ -177,3 +184,139 @@ class AnalyticsWorkspaceTests(TestCase):
         self.assertContains(response, 'value="light">Light</option>')
         self.assertContains(response, 'value="dark">Dark</option>')
         self.assertContains(response, 'value="lavender">Lavender</option>')
+
+
+class PerformanceDataImportTests(TestCase):
+    def setUp(self):
+        self.player = Player.objects.create(
+            name="Avery Morgan",
+            date_of_birth=date(2002, 5, 14),
+            nationality="Canadian",
+            position="CM",
+            preferred_foot="Right",
+            height=178,
+            club="Northbridge FC",
+        )
+
+    def csv_file(self, contents):
+        return BytesIO(contents.encode("utf-8"))
+
+    def test_imports_alias_columns_skips_file_duplicates_and_reports_quality(self):
+        contents = (
+            "Player,Date,Opponent,Min,Gls,Ast,Sh,KP,Tkl,Int,"
+            "Pass Completion %,Rating,Competition\n"
+            "Avery Morgan,2025-01-01,Riverside FC,45,1,,,,,,,7.5,League\n"
+            "Avery Morgan,2025-01-01,Riverside FC,45,9,,,,,,,7.5,League\n"
+        )
+
+        summary = import_performance_file(
+            self.csv_file(contents),
+            filename="stats.csv",
+        )
+
+        self.assertEqual(summary["rows_received"], 2)
+        self.assertEqual(summary["rows_processed"], 1)
+        self.assertEqual(summary["duplicates_skipped"], 1)
+        self.assertEqual(summary["outliers_flagged"], 1)
+        self.assertGreater(summary["nulls_imputed"], 0)
+        self.assertEqual(summary["records_created"], 1)
+        performance = MatchPerformance.objects.get()
+        self.assertEqual(performance.player, self.player)
+        self.assertEqual(performance.goals, 1)
+        self.assertEqual(performance.minutes_played, 45)
+
+    def test_repeat_import_updates_matching_database_record(self):
+        data = (
+            "player,match_date,opponent,minutes_played,goals\n"
+            "Avery Morgan,2025-01-01,Riverside FC,90,1\n"
+        )
+        import_performance_file(self.csv_file(data), filename="stats.csv")
+        summary = import_performance_file(
+            self.csv_file(data.replace(",90,1", ",90,2")),
+            filename="stats.csv",
+        )
+
+        self.assertEqual(summary["records_created"], 0)
+        self.assertEqual(summary["records_updated"], 1)
+        self.assertEqual(MatchPerformance.objects.get().goals, 2)
+
+    def test_imports_excel_workbooks(self):
+        workbook = BytesIO()
+        pd.DataFrame(
+            [
+                {
+                    "player": "Avery Morgan",
+                    "match_date": "2025-01-01",
+                    "opponent": "Riverside FC",
+                    "minutes_played": 90,
+                    "goals": 1,
+                }
+            ]
+        ).to_excel(workbook, index=False)
+        workbook.seek(0)
+
+        summary = import_performance_file(workbook, filename="stats.xlsx")
+
+        self.assertEqual(summary["rows_processed"], 1)
+        self.assertEqual(MatchPerformance.objects.get().goals, 1)
+
+    def test_management_command_uses_the_import_pipeline(self):
+        with TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "stats.csv"
+            path.write_text(
+                "player,match_date,opponent,minutes_played,goals\n"
+                "Avery Morgan,2025-01-01,Riverside FC,90,1\n",
+                encoding="utf-8",
+            )
+            output = StringIO()
+
+            call_command("import_football_data", str(path), stdout=output)
+
+        self.assertIn("Rows processed: 1", output.getvalue())
+        self.assertEqual(MatchPerformance.objects.get().goals, 1)
+
+    def test_missing_columns_or_unknown_players_fail_before_writing(self):
+        with self.assertRaisesMessage(DataImportError, "Missing required columns"):
+            import_performance_file(
+                self.csv_file("player,match_date\nAvery Morgan,2025-01-01\n"),
+                filename="stats.csv",
+            )
+
+        with self.assertRaisesMessage(DataImportError, "Create player profiles"):
+            import_performance_file(
+                self.csv_file(
+                    "player,match_date,opponent\n"
+                    "Unknown Player,2025-01-01,Riverside FC\n"
+                ),
+                filename="stats.csv",
+            )
+
+        self.assertFalse(MatchPerformance.objects.exists())
+
+    def test_upload_page_is_staff_only_and_shows_import_summary(self):
+        response = self.client.get(reverse("ingest_data"))
+        self.assertEqual(response.status_code, 302)
+
+        staff_user = get_user_model().objects.create_user(
+            username="data-admin",
+            password="test-password",
+            is_staff=True,
+        )
+        self.client.force_login(staff_user)
+        uploaded_file = SimpleUploadedFile(
+            "stats.csv",
+            (
+                b"player,match_date,opponent,minutes_played,goals\n"
+                b"Avery Morgan,2025-01-01,Riverside FC,45,1\n"
+            ),
+            content_type="text/csv",
+        )
+        response = self.client.post(
+            reverse("ingest_data"),
+            {"file": uploaded_file},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "ROWS PROCESSED")
+        self.assertContains(response, "OUTLIERS FLAGGED")
+        self.assertEqual(MatchPerformance.objects.count(), 1)

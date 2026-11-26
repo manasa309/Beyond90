@@ -57,3 +57,17 @@ class AnalyticsFilterForm(forms.Form):
         if date_from and date_to and date_from > date_to:
             self.add_error("date_to", "End date must be on or after the start date.")
         return cleaned_data
+
+
+class DataImportForm(forms.Form):
+    file = forms.FileField(
+        help_text="Upload a CSV or Excel (.xlsx) match-performance file (up to 2 MB)."
+    )
+
+    def clean_file(self):
+        uploaded_file = self.cleaned_data["file"]
+        if not uploaded_file.name.lower().endswith((".csv", ".xlsx")):
+            raise forms.ValidationError("Choose a CSV or Excel .xlsx file.")
+        if uploaded_file.size > 2 * 1024 * 1024:
+            raise forms.ValidationError("The file must be no larger than 2 MB.")
+        return uploaded_file

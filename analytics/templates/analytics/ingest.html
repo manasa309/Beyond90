@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Data ingestion | Beyond90{% endblock %}
+{% block content %}
+<section class="analysis-hero page-shell">
+    <span class="eyebrow"><span class="eyebrow-dot"></span> DATA OPERATIONS</span>
+    <h1>Import match <em>data.</em></h1>
+    <p class="hero-intro">Upload CSV or Excel match records. Each row must reference an existing player profile and include a player name, match date, and opponent.</p>
+</section>
+<section class="analysis-workspace page-shell">
+    <form class="analysis-filters" method="post" enctype="multipart/form-data">
+        {% csrf_token %}
+        <div class="analysis-filter-heading"><div><span class="eyebrow">BULK INGESTION</span><h2>Choose a dataset</h2></div></div>
+        {% if form.non_field_errors %}<div class="form-errors">{{ form.non_field_errors }}</div>{% endif %}
+        <label class="form-field"><span>CSV or Excel (.xlsx)</span>{{ form.file }}<small>{{ form.file.help_text }}</small>{{ form.file.errors }}</label>
+        <p>Required columns: <strong>player</strong>, <strong>match_date</strong>, and <strong>opponent</strong>. Match statistics such as minutes, goals, assists, shots, key passes, tackles, interceptions, pass completion, and rating are optional. Missing statistics are imputed as zero.</p>
+        <button class="button button-dark" type="submit">Validate and import <span aria-hidden="true">↗</span></button>
+    </form>
+
+    {% if summary %}
+    <section class="analysis-summary" aria-label="Data quality and ingestion summary">
+        <article><span>ROWS PROCESSED</span><strong>{{ summary.rows_processed }} / {{ summary.rows_received }}</strong></article>
+        <article><span>DUPLICATES SKIPPED</span><strong>{{ summary.duplicates_skipped }}</strong></article>
+        <article><span>NULLS IMPUTED</span><strong>{{ summary.nulls_imputed }}</strong></article>
+        <article><span>OUTLIERS FLAGGED (&lt; 90 MIN)</span><strong>{{ summary.outliers_flagged }}</strong></article>
+        <article><span>RECORDS CREATED</span><strong>{{ summary.records_created }}</strong></article>
+        <article><span>RECORDS UPDATED</span><strong>{{ summary.records_updated }}</strong></article>
+    </section>
+    {% endif %}
+</section>
+{% endblock %}

@@ -7,3 +7,6 @@ db.sqlite3
 media/
 staticfiles/
 .env
+players/WhatsApp_Image_*.jpeg
+players/WhatsApp_Image_*.jpg
+players/WhatsApp_Image_*.png

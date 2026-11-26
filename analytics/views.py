@@ -1,10 +1,12 @@
 from django.db.models import Avg, Count, Max, Sum
+from django.contrib.admin.views.decorators import staff_member_required
 from django.shortcuts import render
 
 from analytics.models import MatchPerformance
 from players.models import Player
 
-from .forms import AnalyticsFilterForm
+from .forms import AnalyticsFilterForm, DataImportForm
+from .services import DataImportError, import_performance_file
 
 
 POSITION_GROUPS = {
@@ -205,3 +207,25 @@ def analysis(request):
         "summary": summary,
     }
     return render(request, "analytics/analysis.html", context)
+
+
+@staff_member_required
+def ingest_data(request):
+    form = DataImportForm(request.POST or None, request.FILES or None)
+    summary = None
+
+    if request.method == "POST" and form.is_valid():
+        uploaded_file = form.cleaned_data["file"]
+        try:
+            summary = import_performance_file(
+                uploaded_file,
+                filename=uploaded_file.name,
+            )
+        except DataImportError as error:
+            form.add_error("file", str(error))
+
+    return render(
+        request,
+        "analytics/ingest.html",
+        {"form": form, "summary": summary},
+    )
