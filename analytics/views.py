@@ -1,32 +1,32 @@
+import csv
+import io
+import json
+
 from django.db.models import Avg, Count, Max, Sum
 from django.contrib.admin.views.decorators import staff_member_required
+from django.http import HttpResponse, HttpResponseBadRequest
 from django.shortcuts import render
+import plotly.graph_objects as go
+from plotly.offline import get_plotlyjs_version
 
 from analytics.models import MatchPerformance
 from players.models import Player
 
+from .analysis_services import (
+    build_player_rows,
+    filter_performances,
+    summarize_performances,
+)
 from .forms import AnalyticsFilterForm, DataImportForm
 from .services import DataImportError, import_performance_file
 
 
-POSITION_GROUPS = {
-    "GK": "Goalkeeper",
-    "CB": "Defence",
-    "LB": "Defence",
-    "RB": "Defence",
-    "DM": "Midfield",
-    "CM": "Midfield",
-    "AM": "Midfield",
-    "LW": "Attack",
-    "RW": "Attack",
-    "ST": "Attack",
-}
-POSITION_PERCENTILE_METRICS = {
-    "Goalkeeper": "average_rating",
-    "Defence": "interceptions_per_90",
-    "Midfield": "key_passes_per_90",
-    "Attack": "goal_contributions_per_90",
-}
+def _percentile_of_score(values, score):
+    if not values:
+        return 0
+    below = sum(value < score for value in values)
+    equal = sum(value == score for value in values)
+    return (below + (equal / 2)) * 100 / len(values)
 
 
 def dashboard(request):
@@ -61,107 +61,83 @@ def dashboard(request):
     return render(request, "analytics/dashboard.html", context)
 
 
+def _percentile_radar_data(selected_players, player_rows):
+    metrics = [
+        ("goals_per_90", "Goals / 90"),
+        ("assists_per_90", "Assists / 90"),
+        ("shots_per_90", "Shots / 90"),
+        ("key_passes_per_90", "Key passes / 90"),
+        ("tackles_per_90", "Tackles / 90"),
+        ("interceptions_per_90", "Interceptions / 90"),
+    ]
+    if any(player["position_group"] == "Goalkeeper" for player in selected_players[:2]):
+        metrics.extend(
+            [
+                ("saves_per_90", "Saves / 90"),
+                ("clean_sheets_per_90", "Clean sheets / 90"),
+            ]
+        )
+
+    peers_by_group = {}
+    for row in player_rows:
+        peers_by_group.setdefault(row["position_group"], []).append(row)
+
+    figure = go.Figure()
+    labels = [label for _, label in metrics]
+    for player in selected_players[:2]:
+        peers = peers_by_group[player["position_group"]]
+        percentiles = [
+            round(
+                _percentile_of_score(
+                    [peer[metric] or 0 for peer in peers],
+                    player[metric] or 0,
+                ),
+                1,
+            )
+            for metric, _ in metrics
+        ]
+        figure.add_trace(
+            go.Scatterpolar(
+                r=percentiles + [percentiles[0]],
+                theta=labels + [labels[0]],
+                fill="toself",
+                name=player["player__name"],
+                opacity=0.65,
+            )
+        )
+
+    figure.update_layout(
+        polar={
+            "angularaxis": {"gridcolor": "#dce3da"},
+            "radialaxis": {
+                "visible": True,
+                "range": [0, 100],
+                "tickvals": [25, 50, 75, 100],
+            }
+        },
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        margin={"l": 40, "r": 40, "t": 35, "b": 35},
+        legend={"orientation": "h", "y": -0.15},
+    )
+    return json.loads(figure.to_json())
+
+
 def analysis(request):
     filter_form = AnalyticsFilterForm(request.GET)
-    performances = MatchPerformance.objects.select_related("player")
+    performances = None
     player_rows = []
     selected_players = []
     unmatched_players = []
     rating_trends = []
+    radar_chart_data = None
     summary = None
 
     if filter_form.is_valid():
         filters = filter_form.cleaned_data
-        if filters["date_from"]:
-            performances = performances.filter(match_date__gte=filters["date_from"])
-        if filters["date_to"]:
-            performances = performances.filter(match_date__lte=filters["date_to"])
-        if filters["position"]:
-            performances = performances.filter(player__position=filters["position"])
-        if filters["club"]:
-            performances = performances.filter(player__club=filters["club"])
-        if filters["competition"]:
-            performances = performances.filter(competition=filters["competition"])
-        if filters["min_minutes"] is not None:
-            performances = performances.filter(
-                minutes_played__gte=filters["min_minutes"]
-            )
-
-        summary = performances.aggregate(
-            matches=Count("id"),
-            minutes=Sum("minutes_played"),
-            goals=Sum("goals"),
-            assists=Sum("assists"),
-            average_rating=Avg("rating"),
-        )
-        player_rows = list(
-            performances.values(
-                "player_id",
-                "player__name",
-                "player__position",
-                "player__club",
-            )
-            .annotate(
-                appearances=Count("id"),
-                minutes=Sum("minutes_played"),
-                goals=Sum("goals"),
-                assists=Sum("assists"),
-                shots=Sum("shots"),
-                key_passes=Sum("key_passes"),
-                tackles=Sum("tackles"),
-                interceptions=Sum("interceptions"),
-                average_pass_completion=Avg("pass_completion"),
-                average_rating=Avg("rating"),
-            )
-            .order_by("player__name")
-        )
-
-        for player in player_rows:
-            minutes = player["minutes"] or 0
-            player["position_group"] = POSITION_GROUPS[player["player__position"]]
-            player["goal_contributions_per_90"] = (
-                ((player["goals"] or 0) + (player["assists"] or 0)) * 90 / minutes
-                if minutes
-                else 0
-            )
-            for stat in ("goals", "assists", "shots", "key_passes", "tackles", "interceptions"):
-                player[f"{stat}_per_90"] = (
-                    (player[stat] or 0) * 90 / minutes if minutes else 0
-                )
-
-        group_values = {}
-        for player in player_rows:
-            metric = POSITION_PERCENTILE_METRICS[player["position_group"]]
-            player["percentile_metric"] = metric
-            group_values.setdefault(player["position_group"], []).append(
-                player[metric] or 0
-            )
-        for player in player_rows:
-            peers = group_values[player["position_group"]]
-            player["position_peer_count"] = len(peers)
-            if len(peers) < 2:
-                player["position_percentile"] = None
-            else:
-                score = player[player["percentile_metric"]] or 0
-                below = sum(value < score for value in peers)
-                equal = sum(value == score for value in peers)
-                player["position_percentile"] = round(
-                    (below + (equal / 2)) * 100 / len(peers)
-                )
-            player["goal_contributions_per_90"] = round(
-                player["goal_contributions_per_90"], 2
-            )
-            for stat in ("goals", "assists", "shots", "key_passes", "tackles", "interceptions"):
-                player[f"{stat}_per_90"] = round(player[f"{stat}_per_90"], 2)
-
-        player_rows.sort(
-            key=lambda player: (
-                player["position_group"],
-                -player["goal_contributions_per_90"],
-                -(player["average_rating"] or 0),
-                player["player__name"].casefold(),
-            )
-        )
+        performances = filter_performances(filters)
+        summary = summarize_performances(performances)
+        player_rows = build_player_rows(performances)
         matching_players = {player["player_id"]: player for player in player_rows}
         requested_players = list(filters["players"])
         selected_players = [
@@ -176,6 +152,7 @@ def analysis(request):
         ]
 
         if len(selected_players) >= 2:
+            radar_chart_data = _percentile_radar_data(selected_players, player_rows)
             for player in selected_players:
                 recent_ratings = list(
                     performances.filter(player_id=player["player_id"])
@@ -201,9 +178,66 @@ def analysis(request):
         "selected_players": selected_players,
         "unmatched_players": unmatched_players,
         "rating_trends": rating_trends,
+        "radar_chart_data": radar_chart_data,
+        "plotly_js_version": get_plotlyjs_version(),
         "summary": summary,
     }
     return render(request, "analytics/analysis.html", context)
+
+
+def analysis_export(request):
+    filter_form = AnalyticsFilterForm(request.GET)
+    if not filter_form.is_valid():
+        return HttpResponseBadRequest("Invalid analytics filters.")
+
+    rows = build_player_rows(filter_performances(filter_form.cleaned_data))
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(
+        (
+            "Player",
+            "Position group",
+            "Club",
+            "Matches",
+            "Minutes",
+            "Goals / 90",
+            "Assists / 90",
+            "Shots / 90",
+            "Key passes / 90",
+            "Tackles / 90",
+            "Interceptions / 90",
+            "Saves / 90",
+            "Clean sheets / 90",
+            "Average rating",
+            "Position percentile",
+        )
+    )
+    for row in rows:
+        name = str(row["player__name"])
+        club = str(row["player__club"])
+        writer.writerow(
+            (
+                f"'{name}" if name.startswith(("=", "+", "-", "@")) else name,
+                row["position_group"],
+                f"'{club}" if club.startswith(("=", "+", "-", "@")) else club,
+                row["appearances"],
+                row["minutes"],
+                round(row["goals_per_90"], 4),
+                round(row["assists_per_90"], 4),
+                round(row["shots_per_90"], 4),
+                round(row["key_passes_per_90"], 4),
+                round(row["tackles_per_90"], 4),
+                round(row["interceptions_per_90"], 4),
+                round(row["saves_per_90"], 4),
+                round(row["clean_sheets_per_90"], 4),
+                row["average_rating"],
+                row["position_percentile"],
+            )
+        )
+
+    response = HttpResponse(output.getvalue(), content_type="text/csv; charset=utf-8")
+    response["Content-Disposition"] = 'attachment; filename="beyond90_leaderboard.csv"'
+    return response
 
 
 @staff_member_required
@@ -217,6 +251,7 @@ def ingest_data(request):
             summary = import_performance_file(
                 uploaded_file,
                 filename=uploaded_file.name,
+                create_missing_players=form.cleaned_data["create_missing_players"],
             )
         except DataImportError as error:
             form.add_error("file", str(error))

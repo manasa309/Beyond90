@@ -54,6 +54,8 @@ def player_detail(request, player_id):
         key_passes=Sum("key_passes"),
         tackles=Sum("tackles"),
         interceptions=Sum("interceptions"),
+        saves=Sum("saves"),
+        clean_sheets=Sum("clean_sheet"),
         pass_completion=Avg("pass_completion"),
         rating=Avg("rating"),
     )
@@ -62,6 +64,10 @@ def player_detail(request, player_id):
         ((totals["goals"] or 0) + (totals["assists"] or 0)) * 90 / minutes
         if minutes
         else 0
+    )
+    totals["saves_per_90"] = (totals["saves"] or 0) * 90 / minutes if minutes else 0
+    totals["clean_sheets_per_90"] = (
+        (totals["clean_sheets"] or 0) * 90 / minutes if minutes else 0
     )
     chart_points = []
     if chart:

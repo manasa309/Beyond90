@@ -59,6 +59,33 @@ class PlayerPagesTests(TestCase):
         self.assertEqual(response.context["totals"]["goals"], 1)
         self.assertEqual(response.context["totals"]["assists"], 1)
 
+    def test_goalkeeper_profile_shows_goalkeeper_specific_metrics(self):
+        keeper = Player.objects.create(
+            name="Jordan Keeper",
+            date_of_birth=date(2001, 2, 3),
+            nationality="Canadian",
+            position="GK",
+            preferred_foot="Right",
+            height=188,
+            club="Northbridge FC",
+        )
+        MatchPerformance.objects.create(
+            player=keeper,
+            match_date=date.today(),
+            opponent="Riverside Town",
+            minutes_played=90,
+            saves=5,
+            clean_sheet=True,
+        )
+
+        response = self.client.get(reverse("player_detail", args=[keeper.pk]))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["totals"]["saves"], 5)
+        self.assertEqual(response.context["totals"]["clean_sheets"], 1)
+        self.assertContains(response, "SAVES")
+        self.assertContains(response, "CLEAN SHEET")
+
 
 class DashboardTests(TestCase):
     def test_dashboard_loads_without_seed_data(self):

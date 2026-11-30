@@ -1,3 +1,5 @@
+import csv
+
 from datetime import date
 from io import BytesIO, StringIO
 from pathlib import Path
@@ -24,8 +26,15 @@ class SeedDemoDataTests(TestCase):
 
         call_command("seed_demo_data", stdout=StringIO())
 
-        self.assertEqual(initial_player_count, 8)
-        self.assertEqual(initial_performance_count, 64)
+        self.assertEqual(initial_player_count, 34)
+        self.assertEqual(initial_performance_count, 272)
+        self.assertEqual(Player.objects.filter(position="GK").count(), 6)
+        self.assertTrue(
+            MatchPerformance.objects.filter(
+                player__position="GK",
+                saves__gt=0,
+            ).exists()
+        )
         self.assertEqual(Player.objects.count(), initial_player_count)
         self.assertEqual(MatchPerformance.objects.count(), initial_performance_count)
         self.assertEqual(
@@ -141,6 +150,9 @@ class AnalyticsWorkspaceTests(TestCase):
             25,
         )
         self.assertEqual(len(response.context["rating_trends"]), 2)
+        radar = response.context["radar_chart_data"]
+        self.assertEqual(len(radar["data"]), 2)
+        self.assertIn("Goals / 90", radar["data"][0]["theta"])
         defender_row = next(
             row
             for row in response.context["player_rows"]
@@ -149,8 +161,47 @@ class AnalyticsWorkspaceTests(TestCase):
         self.assertIsNone(defender_row["position_percentile"])
         self.assertContains(response, "POSITION PERCENTILE")
         self.assertContains(response, '<strong class="percentile-score">75%</strong>')
+        self.assertContains(
+            response,
+            '</strong> <small class="percentile-context">of 2 players</small>',
+        )
         self.assertContains(response, "of 2 players")
         self.assertNotContains(response, '<small>goals + assists / 90</small>')
+
+    def test_analysis_export_uses_the_same_filters_as_the_leaderboard(self):
+        response = self.client.get(
+            reverse("analysis_export"),
+            {"club": "Riverside FC", "date_from": "2025-01-01"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Type"], "text/csv; charset=utf-8")
+        rows = list(csv.DictReader(StringIO(response.content.decode("utf-8"))))
+        self.assertEqual([row["Player"] for row in rows], ["Jamie Clarke"])
+        self.assertIn("Goals / 90", rows[0])
+
+    def test_analysis_tables_show_goalkeeper_performance_metrics(self):
+        keeper = self.create_player("Jordan Keeper", "GK", "Northbridge FC")
+        self.create_performance(
+            keeper,
+            date(2025, 1, 3),
+            "Premier League",
+            minutes_played=90,
+            saves=5,
+            clean_sheet=True,
+        )
+
+        response = self.client.get(reverse("analysis"))
+        row = next(
+            row
+            for row in response.context["player_rows"]
+            if row["player_id"] == keeper.pk
+        )
+
+        self.assertEqual(row["saves_per_90"], 5)
+        self.assertEqual(row["clean_sheets_per_90"], 1)
+        self.assertContains(response, "SAVES / 90")
+        self.assertContains(response, "CLEAN SHEETS / 90")
 
     def test_players_without_records_in_filter_are_reported(self):
         response = self.client.get(
@@ -275,6 +326,26 @@ class PerformanceDataImportTests(TestCase):
         self.assertIn("Rows processed: 1", output.getvalue())
         self.assertEqual(MatchPerformance.objects.get().goals, 1)
 
+    def test_management_command_can_create_missing_players_with_flag(self):
+        with TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "new_player.csv"
+            path.write_text(
+                "player,match_date,opponent,position,date_of_birth,nationality,"
+                "preferred_foot,height,club\n"
+                "New Player,2025-01-01,Riverside FC,CM,2002-05-14,"
+                "Canadian,Right,178,Northbridge FC\n",
+                encoding="utf-8",
+            )
+            call_command(
+                "import_football_data",
+                str(path),
+                create_players=True,
+                stdout=StringIO(),
+            )
+
+        self.assertTrue(Player.objects.filter(name="New Player").exists())
+        self.assertEqual(MatchPerformance.objects.count(), 1)
+
     def test_missing_columns_or_unknown_players_fail_before_writing(self):
         with self.assertRaisesMessage(DataImportError, "Missing required columns"):
             import_performance_file(
@@ -292,6 +363,42 @@ class PerformanceDataImportTests(TestCase):
             )
 
         self.assertFalse(MatchPerformance.objects.exists())
+
+    def test_opt_in_import_creates_complete_player_profiles_and_goalkeeper_stats(self):
+        contents = (
+            "player,match_date,opponent,minutes_played,saves,clean_sheets,"
+            "position,date_of_birth,nationality,preferred_foot,height,club\n"
+            "New Keeper,2025-01-01,Riverside FC,90,5,1,"
+            "GK,2002-05-14,Canadian,Right,178,Northbridge FC\n"
+        )
+
+        summary = import_performance_file(
+            self.csv_file(contents),
+            filename="keepers.csv",
+            create_missing_players=True,
+        )
+
+        keeper = Player.objects.get(name="New Keeper")
+        performance = MatchPerformance.objects.get()
+        self.assertEqual(summary["players_created"], 1)
+        self.assertEqual(keeper.position, "GK")
+        self.assertEqual(performance.saves, 5)
+        self.assertTrue(performance.clean_sheet)
+
+    def test_opt_in_player_creation_requires_real_profile_values(self):
+        contents = (
+            "player,match_date,opponent,position\n"
+            "New Prospect,2025-01-01,Riverside FC,CM\n"
+        )
+
+        with self.assertRaisesMessage(DataImportError, "valid profile columns"):
+            import_performance_file(
+                self.csv_file(contents),
+                filename="players.csv",
+                create_missing_players=True,
+            )
+
+        self.assertFalse(Player.objects.filter(name="New Prospect").exists())
 
     def test_upload_page_is_staff_only_and_shows_import_summary(self):
         response = self.client.get(reverse("ingest_data"))

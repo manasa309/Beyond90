@@ -63,6 +63,14 @@ class DataImportForm(forms.Form):
     file = forms.FileField(
         help_text="Upload a CSV or Excel (.xlsx) match-performance file (up to 2 MB)."
     )
+    create_missing_players = forms.BooleanField(
+        required=False,
+        label="Create missing player profiles",
+        help_text=(
+            "Opt in to create profiles for unmatched players. Include date of birth, "
+            "nationality, position, preferred foot, height, and club columns."
+        ),
+    )
 
     def clean_file(self):
         uploaded_file = self.cleaned_data["file"]

@@ -533,10 +533,14 @@ html[data-theme="lavender"] .filter-bar {
 .comparison-table td:first-child strong, .comparison-table td:first-child small { display: block; }
 .comparison-table td:first-child strong { color: var(--ink); font-size: 13px; }
 .comparison-table td:first-child small { margin-top: 3px; color: var(--text-muted); font-size: 11px; }
-.comparison-table .percentile-score { display: block; color: var(--green); font-size: 14px; }
-.comparison-table .percentile-context { display: block; margin-top: 3px; color: var(--text-muted); font-size: 10px; white-space: nowrap; }
+.comparison-table .percentile-score { color: var(--green); font-size: 14px; }
+.comparison-table .percentile-context { margin-left: 4px; color: var(--text-muted); font-size: 10px; white-space: nowrap; }
 .comparison-table .percentile-unavailable { color: var(--text-muted); font-size: 11px; }
 .comparison-table tbody tr:last-child td { border-bottom: 0; }
+.percentile-radar-card { margin-bottom: 16px; }
+#percentile-radar { min-height: 360px; }
+.similarity-table { min-width: 760px; }
+.similarity-table thead small { display: block; margin-top: 4px; color: var(--green); font-size: 10px; white-space: nowrap; }
 .analysis-player-link { color: var(--green); font-weight: 700; }
 .analysis-player-link:hover { text-decoration: underline; }
 .comparison-chart { margin-top: 16px; }

@@ -20,6 +20,8 @@ class MatchPerformance(models.Model):
     key_passes = models.PositiveSmallIntegerField(default=0)
     tackles = models.PositiveSmallIntegerField(default=0)
     interceptions = models.PositiveSmallIntegerField(default=0)
+    saves = models.PositiveSmallIntegerField(default=0)
+    clean_sheet = models.BooleanField(default=False)
     pass_completion = models.FloatField(
         default=0,
         validators=[MinValueValidator(0), MaxValueValidator(100)],

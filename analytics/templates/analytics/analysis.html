@@ -41,10 +41,29 @@
     {% elif selected_players|length > 1 %}
     <section class="comparison-section">
         <div class="section-heading"><div><span class="eyebrow">HEAD-TO-HEAD</span><h2>Same filters. <em>Side by side.</em></h2></div><span class="muted-label">Per-90 rates use filtered minutes</span></div>
+        {% if radar_chart_data %}
+        <div class="chart-card percentile-radar-card">
+            <div class="chart-heading"><div><span class="eyebrow">POSITION-ADJUSTED OUTPUT</span><h3>Percentile profile</h3></div><span class="chart-legend">0–100 vs. same-position peers</span></div>
+            <div id="percentile-radar" role="img" aria-label="Interactive player percentile radar chart"></div>
+        </div>
+        {{ radar_chart_data|json_script:"percentile-radar-data" }}
+        <script src="https://cdn.plot.ly/plotly-{{ plotly_js_version }}.min.js"></script>
+        <script>
+            (function () {
+                const figure = JSON.parse(document.getElementById("percentile-radar-data").textContent);
+                const styles = getComputedStyle(document.documentElement);
+                figure.layout.font = figure.layout.font || {};
+                figure.layout.font.color = styles.getPropertyValue("--ink").trim();
+                figure.layout.polar.radialaxis.gridcolor = styles.getPropertyValue("--border").trim();
+                figure.layout.polar.angularaxis.gridcolor = styles.getPropertyValue("--border").trim();
+                Plotly.newPlot("percentile-radar", figure.data, figure.layout, { responsive: true });
+            })();
+        </script>
+        {% endif %}
         <div class="comparison-table-wrap">
-            <table class="comparison-table"><thead><tr><th>PLAYER / POSITION</th><th>MATCHES</th><th>MINUTES</th><th>G / 90</th><th>A / 90</th><th>SHOTS / 90</th><th>KEY PASSES / 90</th><th>TACKLES / 90</th><th>INTERCEPTIONS / 90</th><th>PASS %</th><th>AVG RATING</th><th>G+A / 90</th><th>POSITION PERCENTILE</th></tr></thead><tbody>
+            <table class="comparison-table"><thead><tr><th>PLAYER / POSITION</th><th>MATCHES</th><th>MINUTES</th><th>G / 90</th><th>A / 90</th><th>SHOTS / 90</th><th>KEY PASSES / 90</th><th>TACKLES / 90</th><th>INTERCEPTIONS / 90</th><th>SAVES / 90</th><th>CLEAN SHEETS / 90</th><th>PASS %</th><th>AVG RATING</th><th>G+A / 90</th><th>POSITION PERCENTILE</th></tr></thead><tbody>
                 {% for player in selected_players %}
-                <tr><td><strong>{{ player.player__name }}</strong><small>{{ player.position_group }} · {{ player.player__club }}</small></td><td>{{ player.appearances }}</td><td>{{ player.minutes }}</td><td>{{ player.goals_per_90|floatformat:2 }}</td><td>{{ player.assists_per_90|floatformat:2 }}</td><td>{{ player.shots_per_90|floatformat:2 }}</td><td>{{ player.key_passes_per_90|floatformat:2 }}</td><td>{{ player.tackles_per_90|floatformat:2 }}</td><td>{{ player.interceptions_per_90|floatformat:2 }}</td><td>{% if player.average_pass_completion %}{{ player.average_pass_completion|floatformat:1 }}%{% else %}—{% endif %}</td><td>{% if player.average_rating %}{{ player.average_rating|floatformat:1 }}{% else %}—{% endif %}</td><td>{{ player.goal_contributions_per_90|floatformat:2 }}</td><td>{% if player.position_percentile != None %}<strong class="percentile-score">{{ player.position_percentile }}%</strong><small class="percentile-context">of {{ player.position_peer_count }} players</small>{% else %}<span class="percentile-unavailable">Insufficient peers</span>{% endif %}</td></tr>
+                <tr><td><strong>{{ player.player__name }}</strong><small>{{ player.position_group }} · {{ player.player__club }}</small></td><td>{{ player.appearances }}</td><td>{{ player.minutes }}</td><td>{{ player.goals_per_90|floatformat:2 }}</td><td>{{ player.assists_per_90|floatformat:2 }}</td><td>{{ player.shots_per_90|floatformat:2 }}</td><td>{{ player.key_passes_per_90|floatformat:2 }}</td><td>{{ player.tackles_per_90|floatformat:2 }}</td><td>{{ player.interceptions_per_90|floatformat:2 }}</td><td>{% if player.position_group == "Goalkeeper" %}{{ player.saves_per_90|floatformat:2 }}{% else %}—{% endif %}</td><td>{% if player.position_group == "Goalkeeper" %}{{ player.clean_sheets_per_90|floatformat:2 }}{% else %}—{% endif %}</td><td>{% if player.average_pass_completion %}{{ player.average_pass_completion|floatformat:1 }}%{% else %}—{% endif %}</td><td>{% if player.average_rating %}{{ player.average_rating|floatformat:1 }}{% else %}—{% endif %}</td><td>{{ player.goal_contributions_per_90|floatformat:2 }}</td><td>{% if player.position_percentile != None %}<strong class="percentile-score">{{ player.position_percentile }}%</strong> <small class="percentile-context">of {{ player.position_peer_count }} players</small>{% else %}<span class="percentile-unavailable">Insufficient peers</span>{% endif %}</td></tr>
                 {% endfor %}
             </tbody></table>
         </div>
@@ -58,12 +77,12 @@
     {% endif %}
 
     <section class="rankings-section">
-        <div class="section-heading"><div><span class="eyebrow">POSITION-AWARE RANKINGS</span><h2>Output per <em>90 minutes.</em></h2><p class="section-subtitle">Percentiles use role-specific metrics within each broad position group.</p></div></div>
+        <div class="section-heading"><div><span class="eyebrow">POSITION-AWARE RANKINGS</span><h2>Output per <em>90 minutes.</em></h2><p class="section-subtitle">Percentiles use role-specific metrics within each broad position group.</p></div><a class="button button-dark" href="{% url 'analysis_export' %}{% if request.GET %}?{{ request.GET.urlencode }}{% endif %}">Download CSV <span aria-hidden="true">↓</span></a></div>
         {% if player_rows %}
         <div class="comparison-table-wrap">
-            <table class="comparison-table"><thead><tr><th>PLAYER</th><th>POSITION GROUP</th><th>MATCHES</th><th>MINUTES</th><th>GOALS / 90</th><th>ASSISTS / 90</th><th>TACKLES / 90</th><th>INTERCEPTIONS / 90</th><th>RATING / 10</th><th>G+A / 90</th><th>POSITION PERCENTILE</th></tr></thead><tbody>
+            <table class="comparison-table"><thead><tr><th>PLAYER</th><th>POSITION GROUP</th><th>MATCHES</th><th>MINUTES</th><th>GOALS / 90</th><th>ASSISTS / 90</th><th>TACKLES / 90</th><th>INTERCEPTIONS / 90</th><th>SAVES / 90</th><th>CLEAN SHEETS / 90</th><th>RATING / 10</th><th>G+A / 90</th><th>POSITION PERCENTILE</th></tr></thead><tbody>
                 {% for player in player_rows %}
-                <tr><td><a class="analysis-player-link" href="{% url 'player_detail' player.player_id %}">{{ player.player__name }}</a><small>{{ player.player__club }}</small></td><td>{{ player.position_group }}</td><td>{{ player.appearances }}</td><td>{{ player.minutes }}</td><td>{{ player.goals_per_90|floatformat:2 }}</td><td>{{ player.assists_per_90|floatformat:2 }}</td><td>{{ player.tackles_per_90|floatformat:2 }}</td><td>{{ player.interceptions_per_90|floatformat:2 }}</td><td>{% if player.average_rating %}{{ player.average_rating|floatformat:1 }}{% else %}—{% endif %}</td><td>{{ player.goal_contributions_per_90|floatformat:2 }}</td><td>{% if player.position_percentile != None %}<strong class="percentile-score">{{ player.position_percentile }}%</strong><small class="percentile-context">of {{ player.position_peer_count }} players</small>{% else %}<span class="percentile-unavailable">Insufficient peers</span>{% endif %}</td></tr>
+                <tr><td><a class="analysis-player-link" href="{% url 'player_detail' player.player_id %}">{{ player.player__name }}</a><small>{{ player.player__club }}</small></td><td>{{ player.position_group }}</td><td>{{ player.appearances }}</td><td>{{ player.minutes }}</td><td>{{ player.goals_per_90|floatformat:2 }}</td><td>{{ player.assists_per_90|floatformat:2 }}</td><td>{{ player.tackles_per_90|floatformat:2 }}</td><td>{{ player.interceptions_per_90|floatformat:2 }}</td><td>{% if player.position_group == "Goalkeeper" %}{{ player.saves_per_90|floatformat:2 }}{% else %}—{% endif %}</td><td>{% if player.position_group == "Goalkeeper" %}{{ player.clean_sheets_per_90|floatformat:2 }}{% else %}—{% endif %}</td><td>{% if player.average_rating %}{{ player.average_rating|floatformat:1 }}{% else %}—{% endif %}</td><td>{{ player.goal_contributions_per_90|floatformat:2 }}</td><td>{% if player.position_percentile != None %}<strong class="percentile-score">{{ player.position_percentile }}%</strong> <small class="percentile-context">of {{ player.position_peer_count }} players</small>{% else %}<span class="percentile-unavailable">Insufficient peers</span>{% endif %}</td></tr>
                 {% endfor %}
             </tbody></table>
         </div>

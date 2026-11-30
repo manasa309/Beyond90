@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Player similarity | Beyond90{% endblock %}
+{% block content %}
+<section class="analysis-hero page-shell">
+    <span class="eyebrow"><span class="eyebrow-dot"></span> SCOUTING INTELLIGENCE</span>
+    <h1>Find a <em>statistical match.</em></h1>
+    <p class="hero-intro">Compare players by standardized per-90 output and cosine similarity. Candidates are limited by position, age, and minutes.</p>
+</section>
+<section class="analysis-workspace page-shell">
+    <form class="analysis-filters" method="get">
+        <div class="analysis-filter-heading"><div><span class="eyebrow">SIMILARITY FILTERS</span><h2>Choose a target</h2></div></div>
+        <div class="analysis-filter-grid">
+            <label class="form-field"><span>Target player</span>{{ form.target }}{{ form.target.errors }}</label>
+            <label class="form-field"><span>Position group</span>{{ form.position_group }}{{ form.position_group.errors }}</label>
+            <label class="form-field"><span>Age bracket</span>{{ form.age_bracket }}{{ form.age_bracket.errors }}</label>
+            <label class="form-field"><span>Minimum candidate minutes</span>{{ form.min_minutes }}{{ form.min_minutes.errors }}</label>
+        </div>
+        <button class="button button-dark" type="submit">Find similar players <span aria-hidden="true">↗</span></button>
+    </form>
+
+    {% if target %}
+    <section class="rankings-section">
+        <div class="section-heading">
+            <div><span class="eyebrow">TOP {{ matches|length }} STATISTICAL MATCHES</span><h2>Players like <em>{{ target.player.name }}.</em></h2></div>
+            <span class="muted-label">{{ target.player.get_position_display }} · {{ target.minutes }} target minutes</span>
+        </div>
+        {% if matches %}
+        <div class="comparison-table-wrap">
+            <table class="comparison-table similarity-table">
+                <thead><tr><th>PER-90 METRIC</th><th>TARGET · {{ target.player.name }}</th>{% for match in matches %}<th>{{ match.player.name }}<small>{{ match.similarity_percent }}% match</small></th>{% endfor %}</tr></thead>
+                <tbody>
+                    {% for row in comparison_rows %}
+                    <tr><th>{{ row.label }}</th><td>{{ row.target_value|floatformat:2 }}</td>{% for value in row.candidate_values %}<td>{{ value|floatformat:2 }}</td>{% endfor %}</tr>
+                    {% endfor %}
+                    <tr><th>Age</th><td>{{ target.age }}</td>{% for match in matches %}<td>{{ match.age }}</td>{% endfor %}</tr>
+                    <tr><th>Minutes</th><td>{{ target.minutes }}</td>{% for match in matches %}<td>{{ match.minutes }}</td>{% endfor %}</tr>
+                </tbody>
+            </table>
+        </div>
+        <p class="analysis-footnote">Similarity uses StandardScaler-normalized per-90 statistics and cosine similarity. The target is excluded from the candidate results.</p>
+        {% else %}
+        <div class="empty-state"><span class="empty-mark">⌕</span><h3>No eligible matches found</h3><p>Try a lower minimum-minutes threshold, a wider age bracket, or another position group.</p></div>
+        {% endif %}
+    </section>
+    {% endif %}
+</section>
+{% endblock %}

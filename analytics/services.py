@@ -24,6 +24,8 @@ COLUMN_ALIASES = {
     "key_passes": ("key_passes", "key_pass", "kp"),
     "tackles": ("tackles", "tkl"),
     "interceptions": ("interceptions", "int"),
+    "saves": ("saves", "shots_saved", "saves_made"),
+    "clean_sheet": ("clean_sheet", "clean_sheets", "cs"),
     "pass_completion": (
         "pass_completion",
         "pass_completion_pct",
@@ -33,6 +35,12 @@ COLUMN_ALIASES = {
         "cmp_pct",
     ),
     "rating": ("rating", "match_rating", "performance_rating"),
+    "player_position": ("player_position", "position", "pos"),
+    "date_of_birth": ("date_of_birth", "birth_date", "dob"),
+    "nationality": ("nationality", "country"),
+    "preferred_foot": ("preferred_foot", "foot"),
+    "height": ("height", "height_cm"),
+    "club": ("club", "team"),
 }
 REQUIRED_COLUMNS = ("player", "match_date", "opponent")
 INTEGER_COLUMNS = (
@@ -43,12 +51,22 @@ INTEGER_COLUMNS = (
     "key_passes",
     "tackles",
     "interceptions",
+    "saves",
+    "clean_sheet",
 )
 OPTIONAL_COLUMNS = (
     "competition",
     *INTEGER_COLUMNS,
     "pass_completion",
     "rating",
+)
+PLAYER_PROFILE_COLUMNS = (
+    "player_position",
+    "date_of_birth",
+    "nationality",
+    "preferred_foot",
+    "height",
+    "club",
 )
 
 
@@ -103,6 +121,11 @@ def _clean_dataframe(frame):
     frame = _canonicalize_columns(frame)
     frame["player"] = frame["player"].astype("string").str.strip()
     frame["opponent"] = frame["opponent"].astype("string").str.strip()
+    for column in PLAYER_PROFILE_COLUMNS:
+        if column not in frame:
+            frame[column] = pd.NA
+        if column in {"player_position", "nationality", "preferred_foot", "club"}:
+            frame[column] = frame[column].astype("string").str.strip()
     if "competition" not in frame:
         frame["competition"] = pd.NA
     frame["competition"] = frame["competition"].fillna("").astype(str).str.strip()
@@ -162,11 +185,67 @@ def _clean_dataframe(frame):
             raise DataImportError(
                 f"'{column}' values must be between 0 and {maximum}."
             )
+    if frame["clean_sheet"].isin((0, 1)).eq(False).any():
+        raise DataImportError("'clean_sheets' values must be 0 or 1.")
 
     return frame, nulls_imputed
 
 
-def import_performance_file(source, filename=None):
+def _player_defaults(row):
+    def profile_text(column):
+        value = row[column]
+        return "" if pd.isna(value) else str(value).strip()
+
+    position_value = profile_text("player_position").casefold()
+    position_choices = {
+        code.casefold(): code for code, _ in Player.POSITION_CHOICES
+    }
+    position_choices.update(
+        {label.casefold(): code for code, label in Player.POSITION_CHOICES}
+    )
+    position_choices.update(
+        {
+            "goalkeeper": "GK",
+            "defender": "CB",
+            "defence": "CB",
+            "defense": "CB",
+            "midfielder": "CM",
+            "midfield": "CM",
+            "forward": "ST",
+            "attacker": "ST",
+            "attack": "ST",
+        }
+    )
+    position = position_choices.get(position_value)
+    foot_value = profile_text("preferred_foot").casefold()
+    foot = {"left": "Left", "right": "Right"}.get(foot_value)
+    birth_date = pd.to_datetime(row["date_of_birth"], errors="coerce")
+    height = pd.to_numeric(row["height"], errors="coerce")
+    defaults = {
+        "date_of_birth": birth_date.date() if not pd.isna(birth_date) else None,
+        "nationality": profile_text("nationality"),
+        "position": position,
+        "preferred_foot": foot,
+        "height": float(height) if not pd.isna(height) else None,
+        "club": profile_text("club"),
+    }
+    invalid = [
+        key
+        for key, value in defaults.items()
+        if value is None or value == ""
+    ]
+    if defaults["height"] is not None and not 100 <= defaults["height"] <= 250:
+        invalid.append("height (100–250 cm)")
+    if invalid:
+        raise DataImportError(
+            "Auto-creating this player requires valid profile columns: "
+            + ", ".join(invalid)
+            + "."
+        )
+    return defaults
+
+
+def import_performance_file(source, filename=None, create_missing_players=False):
     """Validate a CSV/XLSX file and upsert its match-performance records."""
     filename = filename or getattr(source, "name", "")
     frame = _load_dataframe(source, filename)
@@ -192,26 +271,45 @@ def import_performance_file(source, filename=None):
         )
 
     unknown_names = sorted(set(player_names) - set(player_by_name))
-    if unknown_names:
+    if unknown_names and not create_missing_players:
         names = ", ".join(unknown_names[:10])
         raise DataImportError(
-            f"Create player profiles before importing these names: {names}."
+            f"Create player profiles before importing these names: {names}, or "
+            "enable the create-missing-players option and include their profile data."
         )
 
-    frame["player_id"] = frame["player"].str.casefold().map(
-        {name: player.pk for name, player in player_by_name.items()}
-    )
+    missing_player_defaults = {}
+    for name in unknown_names:
+        player_row = frame.loc[frame["player"].str.casefold().eq(name)].iloc[0]
+        try:
+            missing_player_defaults[name] = _player_defaults(player_row)
+        except DataImportError as error:
+            raise DataImportError(f"{name}: {error}") from error
+
     frame["opponent"] = frame["opponent"].astype(str).str.strip()
+    frame["player_key"] = frame["player"].str.casefold()
     deduped = frame.drop_duplicates(
-        subset=("player_id", "match_date", "opponent"),
+        subset=("player_key", "match_date", "opponent"),
         keep="first",
     )
     duplicates_skipped = received - len(deduped)
     outliers_flagged = int(deduped["minutes_played"].lt(90).sum())
     created = 0
     updated = 0
+    players_created = 0
 
     with transaction.atomic():
+        for name, defaults in missing_player_defaults.items():
+            player_name = frame.loc[
+                frame["player"].str.casefold().eq(name), "player"
+            ].iloc[0]
+            player = Player.objects.create(name=player_name, **defaults)
+            player_by_name[name] = player
+            players_created += 1
+
+        deduped["player_id"] = deduped["player_key"].map(
+            {name: player.pk for name, player in player_by_name.items()}
+        )
         for row in deduped.to_dict(orient="records"):
             _, was_created = MatchPerformance.objects.update_or_create(
                 player_id=row["player_id"],
@@ -226,6 +324,8 @@ def import_performance_file(source, filename=None):
                     "key_passes": int(row["key_passes"]),
                     "tackles": int(row["tackles"]),
                     "interceptions": int(row["interceptions"]),
+                    "saves": int(row["saves"]),
+                    "clean_sheet": bool(row["clean_sheet"]),
                     "pass_completion": float(row["pass_completion"]),
                     "rating": float(row["rating"]),
                 },
@@ -243,4 +343,5 @@ def import_performance_file(source, filename=None):
         "outliers_flagged": outliers_flagged,
         "records_created": created,
         "records_updated": updated,
+        "players_created": players_created,
     }

@@ -28,6 +28,7 @@
             <a class="{% if request.resolver_match.url_name == 'dashboard' %}active{% endif %}" href="{% url 'dashboard' %}">Overview</a>
             <a class="{% if request.resolver_match.url_name == 'player_list' or request.resolver_match.url_name == 'player_detail' %}active{% endif %}" href="{% url 'player_list' %}">Players</a>
             <a class="{% if request.resolver_match.url_name == 'analysis' %}active{% endif %}" href="{% url 'analysis' %}">Analytics</a>
+            <a class="{% if request.resolver_match.app_name == 'scouting' %}active{% endif %}" href="{% url 'scouting:similarity' %}">Scouting</a>
             {% if user.is_staff %}<a class="{% if request.resolver_match.url_name == 'ingest_data' %}active{% endif %}" href="{% url 'ingest_data' %}">Data import</a>{% endif %}
         </nav>
         <div class="header-actions">
