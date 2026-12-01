@@ -2,7 +2,7 @@
   <img src="docs/screenshots/beyond90-logo.png" alt="Beyond90 logo" width="220">
 </p>
 
-# Beyond90 | FootballIQ
+# Beyond90
 
 Beyond90 is a football player discovery and performance analytics platform built with Django. It combines player profiles, match-level statistics, position-aware analytics, CSV and Excel data ingestion, and similarity-based scouting in one web application.
 
